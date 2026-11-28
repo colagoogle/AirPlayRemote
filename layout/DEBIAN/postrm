@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# 卸载后脚本：把 daemon 停掉，并把所有注入目录里的 AirPlayRemote
+# 一并删干净。
+#
+# 为什么要手动删 dylib/plist：dpkg 只会删它自己记过账的那几个文件。
+# 前几版往多个目录各放了一份副本，还在 /usr/share 留了载荷 ——
+# 这些 dpkg 不认，卸载后照样躺在 DynamicLibraries 里被注入器加载。
+# 结果就是"卸载了、重装了，还是进安全模式"：崩的一直是那个幽灵副本。
+#
+
+PATH=/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+LABEL=com.cola.airplayremote.daemon
+
+JBROOT=/var/jb
+R=$(readlink -f /var/jb 2>/dev/null)
+if [ -n "$R" ] && [ -d "$R" ]; then
+    JBROOT=$R
+fi
+
+if command -v launchctl >/dev/null 2>&1; then
+    launchctl bootout system/$LABEL >/dev/null 2>&1
+    launchctl unload -w "$JBROOT/Library/LaunchDaemons/$LABEL.plist" >/dev/null 2>&1
+fi
+
+# 万一 launchctl 没管住，按进程名补一刀
+if command -v killall >/dev/null 2>&1; then
+    killall -9 airplayremoted >/dev/null 2>&1
+fi
+
+rm -f "$JBROOT/Library/LaunchDaemons/$LABEL.plist" 2>/dev/null
+rm -f "$JBROOT/var/jb/Library/LaunchDaemons/$LABEL.plist" 2>/dev/null
+
+#
+# 扫掉所有注入目录里的插件本体
+#
+if command -v find >/dev/null 2>&1; then
+    for D in $(find /var/jb /var/containers/Bundle/Application -maxdepth 7 -type d \
+                    \( -name DynamicLibraries -o -name TweakInject \) 2>/dev/null); do
+        rm -f "$D/AirPlayRemote.dylib" "$D/AirPlayRemote.plist" 2>/dev/null
+        rm -f "$D/.AirPlayRemote.dylib.new" "$D/.AirPlayRemote.plist.new" 2>/dev/null
+    done
+fi
+
+# 载荷目录
+rm -rf /var/jb/usr/share/airplayremote 2>/dev/null
+rm -rf /var/jb/var/jb/usr/share/airplayremote 2>/dev/null
+rm -rf /var/containers/Bundle/Application/.jbroot-*/var/jb/usr/share/airplayremote 2>/dev/null
+rm -rf /var/containers/Bundle/Application/.jbroot-*/usr/share/airplayremote 2>/dev/null
+
+rm -rf /var/mobile/Library/Logs/AirPlayRemote 2>/dev/null
+rm -f /var/mobile/Library/Preferences/com.cola.airplayremote.loaded 2>/dev/null
+rm -f /tmp/com.cola.airplayremote.loaded 2>/dev/null
+
+# 插件还挂在 SpringBoard 里，不重启它还会继续应答端口
+if command -v killall >/dev/null 2>&1; then
+    killall -9 SpringBoard >/dev/null 2>&1
+fi
+
+exit 0

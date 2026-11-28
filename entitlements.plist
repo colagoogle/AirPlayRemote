@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	    App 的 entitlements —— 只留这两条，别再加。
+
+	    1.2.1~1.2.3 的 App 点开就闪退，根因就是这里多了
+	    platform-application：这个 key 要求二进制由 Apple 平台密钥签名，
+	    ldid 自签的 App 带上它，amfid 校验阶段直接拒绝启动，
+	    表现是"图标点了没反应 / 一闪就没了"，连崩溃日志都不一定有。
+
+	    现在只留：
+	      - skip-library-validation：App 要 dlopen IOKit 私有符号
+	      - no-sandbox：App 要读 /var/mobile/Library/Preferences 下
+	        和插件共享的那份配置（越狱 App 的常规做法，Sileo/Filza 同款）
+	-->
+	<key>com.apple.private.skip-library-validation</key>
+	<true/>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+</dict>
+</plist>

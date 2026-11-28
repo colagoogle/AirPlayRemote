@@ -1,0 +1,9 @@
+Package: com.cola.airplayremote
+Name: AirPlay Remote
+Version: 1.2.5
+Architecture: iphoneos-arm64
+Description: 车机 AirPlay 接收端的反向控制通道：IOHIDEvent 触摸注入 + 亮屏/保持常亮。架构与 ZXTouch 一致 —— 触摸注入跑在 SpringBoard 插件里，继承系统权限。自带手机端控制界面（开关 / 设置 / 实时日志）
+Maintainer: Cola
+Author: Cola
+Section: Tweaks
+Depends: firmware (>= 15.0)

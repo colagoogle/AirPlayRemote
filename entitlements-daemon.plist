@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  注意：这里**故意不放** platform-application。
+	  1.1.1 及以前带着它，而 iOS 16 的 amfi 对"ad-hoc 签名 + platform-application"
+	  校验更严，越狱的 amfid patch 一旦没覆盖到这条路径，进程会在 exec 后被内核
+	  直接 Killed: 9 —— 表现就是 launchd 说拉起来了、进程立刻没了、
+	  daemon.log 一个字都没有。
+
+	  下面这几条 hid 权限才是真正要的：没有它们，IOHIDEventSystemClient
+	  建得出事件但内核会丢掉（App 沙盒里就是这个症状）。
+	-->
+
+	<!-- 关键：没有这两条，IOHIDEventSystemClient 既发不出事件也监听不到真实触摸 -->
+	<key>com.apple.private.hid.client.event-dispatch</key>
+	<true/>
+	<key>com.apple.private.hid.client.event-monitor</key>
+	<true/>
+	<key>com.apple.private.hid.client.event-filter</key>
+	<true/>
+	<key>com.apple.private.hid.client.event-callback</key>
+	<true/>
+
+	<!-- 触摸事件要带 display integrated 标记，需要访问 IOKit 的 HID 资源 -->
+	<key>com.apple.private.iokit.hid-entitlement</key>
+	<true/>
+
+	<!-- 读写 mobile 的 preferences（配置和 senderID 缓存都在那） -->
+	<key>com.apple.security.exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/var/mobile/Library/Preferences/</string>
+		<string>/private/var/mobile/Library/Preferences/</string>
+		<string>/var/mobile/Library/Logs/</string>
+		<string>/private/var/mobile/Library/Logs/</string>
+	</array>
+
+	<key>com.apple.private.security.storage.MobileSubstrate</key>
+	<true/>
+</dict>
+</plist>

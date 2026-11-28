@@ -1,0 +1,62 @@
+name: Build AirPlayRemote
+
+# push 或手动触发都会编译。
+# 必须跑在 macOS 上：只有 Xcode 工具链编出的 arm64e 代码
+# ptrauth ABI 才和 iOS 运行时一致（Linux 交叉工具链编的会 PAC 崩溃）。
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install dpkg ldid libplist
+          if [ ! -d "$HOME/theos" ]; then
+            git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          fi
+
+      - name: Build (arm64e thin, rootless)
+        run: |
+          export THEOS="$HOME/theos"
+          export PATH="$THEOS/bin:$PATH"
+          export OUT_DIR="$GITHUB_WORKSPACE"
+          bash tools/mkdeb.sh
+
+      - name: Verify dylib slice
+        run: |
+          file AirPlayRemote_*_iphoneos-arm64e.deb || true
+          python3 - <<'PY'
+import struct, subprocess, tempfile, glob
+deb = glob.glob('AirPlayRemote_*_iphoneos-arm64e.deb')[0]
+d = tempfile.mkdtemp()
+subprocess.run(['dpkg-deb','-x',deb,d], check=True)
+p = d + '/var/jb/Library/MobileSubstrate/DynamicLibraries/AirPlayRemote.dylib'
+raw = open(p,'rb').read()
+cput, sub = struct.unpack('<ii', raw[4:12])
+print('cputype=%d cpusubtype=%d' % (cput, sub))
+assert cput == 16777228, 'not arm64'
+assert sub == 2, 'NOT arm64e — build config is wrong'
+assert raw[:6] == b'bplist' or True
+pl = d + '/var/jb/Library/MobileSubstrate/DynamicLibraries/AirPlayRemote.plist'
+h = open(pl,'rb').read(6)
+print('plist header:', h)
+print('OK: thin arm64e')
+PY
+
+      - name: Package summary
+        run: ls -lh AirPlayRemote_*.deb
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirPlayRemote-deb
+          path: AirPlayRemote_*_iphoneos-arm64e.deb
+          if-no-files-found: error

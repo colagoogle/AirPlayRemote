@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<!--
+		  只留 Bundles，故意不写 Executables。
+		  两个原因：
+		  1. 1.0.x 的 plist 同时写了 Bundles 和 Executables，注入器一直不加载，
+		     而同目录里能正常工作的 tweak（CCSupport 等）plist 里只有 Bundles。
+		  2. 部分 ElleKit 版本拿 Executables 去比可执行文件的**完整路径**
+		     （/System/Library/CoreServices/SpringBoard.app/SpringBoard），
+		     写 "SpringBoard" 永远比不中，于是整个 Filter 判否。
+		-->
+		<key>Bundles</key>
+		<array>
+			<string>com.apple.springboard</string>
+		</array>
+	</dict>
+</dict>
+</plist>

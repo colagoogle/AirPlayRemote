@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	    注入 SpringBoard 的 dylib 的签名 entitlements。
+
+	    整份照抄 ZXTouch 的 pccontrol/entitlements.plist —— 那份是
+	    在真机上验证过能让 IOHID 事件真正落屏的组合，不要凭感觉删。
+	    （platform-application 是 IOHIDEventSystemClient 能派发事件的
+	    前提；no-sandbox / no-container 让插件能读写 /var/mobile。）
+
+	    注意：这份只能给 dylib 用。
+	    给 App 用 platform-application 会让 amfid 直接拒绝启动 → 闪退。
+	-->
+	<key>platform-application</key>
+	<true/>
+	<key>com.apple.private.skip-library-validation</key>
+	<true/>
+	<key>com.apple.private.security.no-container</key>
+	<true/>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>com.apple.private.security.storage.AppBundles</key>
+	<true/>
+	<key>com.apple.private.security.storage.AppDataContainers</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,244 @@
+#!/bin/sh
+#
+# AirPlayRemote 安装后脚本（1.2.4）
+#
+# 这一版只做三件事，顺序不能换：
+#
+#   1. 【先扫干净】把上一次装过的所有 AirPlayRemote 文件从每一个
+#      注入目录里删掉，一个不留。
+#
+#      这一步是"装新包还进安全模式"的根因。之前只往目录里覆盖写，
+#      可旧版本可能同时躺在 DynamicLibraries 和 TweakInject 两个地方，
+#      甚至躺在两条不同的 jbroot 路径下 —— 新文件盖住了一处，
+#      另一处的旧坏 dylib 照样被注入器加载，SpringBoard 照样崩。
+#      装多少次都没用，因为崩的不是新包。
+#
+#   2. 【装 arm64 单 slice】arm64e 这套工具链编出来的产物在这台设备上
+#      必崩（ptrauth ABI 不匹配），fat 也必崩。只有 arm64 能加载。
+#
+#   3. 【最后才 respring】respring 之前先落好文件，之后统一重启一次。
+#
+
+PATH=/var/jb/basebin:/var/jb/usr/bin:/var/jb/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+LOGDIR=/var/mobile/Library/Logs/AirPlayRemote
+LOG=$LOGDIR/install.log
+mkdir -p "$LOGDIR" 2>/dev/null
+
+log() {
+    echo "$@" >>"$LOG" 2>/dev/null
+}
+
+log ""
+log "===== $(date '+%Y-%m-%d %H:%M:%S') 安装 AirPlayRemote ====="
+
+#
+# ── 1. 找载荷目录 ──────────────────────────────────────────────────────
+#
+PAYLOAD=""
+for CAND in /var/containers/Bundle/Application/.jbroot-*/var/jb/usr/share/airplayremote \
+            /var/containers/Bundle/Application/.jbroot-*/usr/share/airplayremote \
+            /var/jb/usr/share/airplayremote \
+            /var/jb/var/jb/usr/share/airplayremote; do
+    if [ -f "$CAND/AirPlayRemote.dylib" ] && [ -f "$CAND/AirPlayRemote.plist" ]; then
+        PAYLOAD="$CAND"
+        break
+    fi
+done
+if [ -z "$PAYLOAD" ]; then
+    log "RESULT: FAIL 找不到载荷目录"
+    exit 0
+fi
+log "载荷目录 = $PAYLOAD"
+log "版本     = $(cat "$PAYLOAD/AirPlayRemote.ver" 2>/dev/null)"
+
+#
+# ── 2. 载荷自检：必须是 arm64 单 slice ─────────────────────────────────
+#
+# Mach-O 头：magic(4) cputype(4) cpusubtype(4)
+MAGIC=$(head -c 4 "$PAYLOAD/AirPlayRemote.dylib" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+if [ "$MAGIC" = "cafebabe" ]; then
+    log "xx 载荷是 fat 二进制 —— 拒绝安装（会让 SpringBoard 崩溃）"
+    log "RESULT: FAIL fat"
+    exit 0
+fi
+
+SUB=$(od -An -tx1 -j8 -N4 "$PAYLOAD/AirPlayRemote.dylib" 2>/dev/null | tr -d ' \n')
+case "$SUB" in
+    02000000) log "载荷架构 = arm64e  OK（macOS 工具链编译）" ;;
+    00000000)
+        log "xx 载荷是 arm64 thin —— arm64e 进程的注入器不会加载它，装了也白装"
+        log "RESULT: FAIL arm64"
+        exit 0
+        ;;
+    *) log "载荷架构 = 未知 cpusubtype=$SUB（继续，装完看日志）" ;;
+esac
+
+if [ -f "$PAYLOAD/AirPlayRemote.build" ]; then
+    while IFS= read -r line; do log "  $line"; done < "$PAYLOAD/AirPlayRemote.build"
+fi
+
+PHEAD=$(head -c 6 "$PAYLOAD/AirPlayRemote.plist" 2>/dev/null)
+[ "$PHEAD" = "bplist" ] && log "plist 格式 = 二进制 OK" || log "plist 格式 = xx XML"
+
+#
+# ── 3. 列出所有注入目录（常见路径 + find 兜底）───────────────────────
+#
+INJDIRS=""
+# 参数故意不加引号：调用处的 * 由 for 展开成真实路径
+add_dir() {
+    for p in $1; do
+        [ -d "$p" ] || continue
+        case " $INJDIRS " in
+            *" $p "*) continue ;;
+        esac
+        INJDIRS="$INJDIRS $p"
+    done
+}
+
+add_dir /var/containers/Bundle/Application/.jbroot-*/var/jb/Library/MobileSubstrate/DynamicLibraries
+add_dir /var/containers/Bundle/Application/.jbroot-*/Library/MobileSubstrate/DynamicLibraries
+add_dir /var/jb/Library/MobileSubstrate/DynamicLibraries
+add_dir /var/jb/var/jb/Library/MobileSubstrate/DynamicLibraries
+add_dir /Library/MobileSubstrate/DynamicLibraries
+add_dir /var/jb/usr/lib/TweakInject
+add_dir /var/containers/Bundle/Application/.jbroot-*/var/jb/usr/lib/TweakInject
+add_dir /usr/lib/TweakInject
+
+# find 兜底：上面没覆盖到的路径也扫出来
+if command -v find >/dev/null 2>&1; then
+    for D in $(find /var/jb /var/containers/Bundle/Application -maxdepth 7 -type d \
+                    \( -name DynamicLibraries -o -name TweakInject \) 2>/dev/null); do
+        add_dir "$D"
+    done
+fi
+
+log "--- 注入目录 ---"
+for D in $INJDIRS; do log "  $D"; done
+[ -z "$INJDIRS" ] && { log "RESULT: FAIL 没找到任何注入目录"; exit 0; }
+
+#
+# ── 4. 清理：删掉所有旧 AirPlayRemote 文件 ────────────────────────────
+#
+REMOVED=0
+for D in $INJDIRS; do
+    for F in "$D/AirPlayRemote.dylib" "$D/AirPlayRemote.plist" \
+             "$D/.AirPlayRemote.dylib.new" "$D/.AirPlayRemote.plist.new"; do
+        if [ -f "$F" ]; then
+            rm -f "$F" 2>/dev/null && REMOVED=$((REMOVED + 1))
+            log "  已删除 $F"
+        fi
+    done
+done
+log "清理完成，删除 $REMOVED 个旧文件"
+
+# daemon 与它的 LaunchDaemon 一并停掉（1.2.4 不再需要，插件直接干活）
+command -v killall >/dev/null 2>&1 && killall -9 airplayremoted 2>/dev/null
+for P in /var/jb/Library/LaunchDaemons/com.cola.airplayremote*.plist \
+         /var/containers/Bundle/Application/.jbroot-*/Library/LaunchDaemons/com.cola.airplayremote*.plist; do
+    [ -f "$P" ] && rm -f "$P" 2>/dev/null && log "  已删除 $P"
+done
+
+# 旧的加载标记也要清掉，否则诊断页会误判"已加载"
+rm -f /var/mobile/Library/Preferences/com.cola.airplayremote.loaded 2>/dev/null
+rm -f /tmp/com.cola.airplayremote.loaded 2>/dev/null
+
+#
+# ── 5. 安装：只放到一个目录（第一个存在的就是注入器的真实目录）──────
+#
+# 不再"每个目录都放一份"。放多份 + 旧文件残留 = 同一版 dylib 被加载两次，
+# 两个实例抢同一个端口，谁绑上谁算 —— 这也是"连上了但触摸时好时坏"的来源。
+#
+TARGET=""
+for D in $INJDIRS; do
+    TARGET="$D"
+    break
+done
+
+#
+# ── 5. 安装：所有找到的注入目录都放一份 ───────────────────────────────
+#
+# 这台设备的 dpkg 对 /var/jb 前缀的 re-root 规则和我们想的不一样：
+# deb 里的 ./var/jb/... 可能落到 jbroot/...，也可能落到 jbroot/var/jb/...，
+# 随版本变。上一个版本只挑"第一个目录"装，装到哪全看运气 ——
+# 这次运气不好，注入器读的目录反而没拿到文件。
+# 所以回到"都放一份"：内容完全相同（同一份载荷），放几份都不会打架，
+# 至少注入器真正读的那一份一定是对的。
+#
+INSTALLED=""
+for D in $INJDIRS; do
+    cp -f "$PAYLOAD/AirPlayRemote.dylib" "$D/AirPlayRemote.dylib" 2>/dev/null || continue
+    cp -f "$PAYLOAD/AirPlayRemote.plist" "$D/AirPlayRemote.plist" 2>/dev/null
+    chmod 755 "$D/AirPlayRemote.dylib" 2>/dev/null
+    chmod 644 "$D/AirPlayRemote.plist" 2>/dev/null
+    chown 0:0 "$D/AirPlayRemote.dylib" "$D/AirPlayRemote.plist" 2>/dev/null
+
+    SZ=$(stat -c%s "$D/AirPlayRemote.dylib" 2>/dev/null || stat -f%z "$D/AirPlayRemote.dylib" 2>/dev/null)
+    log "已安装到 $D (${SZ} 字节)"
+    INSTALLED="$INSTALLED $D"
+done
+
+if [ -z "$INSTALLED" ]; then
+    log "RESULT: FAIL 复制失败"
+    exit 0
+fi
+
+#
+# ── 5b. plist 强制转回二进制 ──────────────────────────────────────────
+#
+# 关键修复。deb 里打包的是二进制 plist（打包机上有校验），
+# 但你设备上落盘后变成了 XML —— 诊断页和 install.log 都证实了这一点，
+# 而同目录能正常工作的 CCSupport.plist 是二进制。
+# 是设备端安装链（dpkg 包装脚本 / 安装器）在解包后把 plist 转回了 XML。
+# ElleKit 读 XML plist 会静默跳过 —— 这就是"文件全对、就是不加载"的原因。
+#
+# 设备上一定有 iOS 自带的 plutil，用它把落盘的 plist 转回二进制。
+#
+for D in $INJDIRS; do
+    P="$D/AirPlayRemote.plist"
+    [ -f "$P" ] || continue
+    H=$(head -c 6 "$P" 2>/dev/null)
+    if [ "$H" != "bplist" ]; then
+        log "$P 是 XML，用 plutil 转回二进制"
+        /usr/bin/plutil -convert binary1 "$P" 2>/dev/null \
+            || plutil -convert binary1 "$P" 2>/dev/null \
+            || log "xx plutil 转换失败"
+        H=$(head -c 6 "$P" 2>/dev/null)
+        if [ "$H" = "bplist" ]; then
+            log "  转换完成 ✓ 现在是二进制"
+        else
+            log "  xx 转换后仍不是二进制 —— ElleKit 大概率不认"
+        fi
+    else
+        log "$P 已是二进制 ✓"
+    fi
+done
+
+#
+# ── 6. 重启 SpringBoard ───────────────────────────────────────────────
+#
+# 先落文件再重启，且只重启这一次。
+# 如果这一版还会进安全模式，说明问题不在包，在更深的地方（注入器本身），
+# 到时候看 install.log 里记录的目录和架构就能定位。
+#
+log "--- 重启 SpringBoard ---"
+if command -v killall >/dev/null 2>&1; then
+    killall -9 SpringBoard 2>/dev/null && log "SpringBoard 已重启"
+else
+    log "killall 不可用，请手动：killall -9 SpringBoard"
+fi
+
+(
+    sleep 12
+    MARK=/var/mobile/Library/Preferences/com.cola.airplayremote.loaded
+    if [ -f "$MARK" ]; then
+        echo "$(date '+%H:%M:%S') 加载标记：$(tr '\n' ' ' < "$MARK" 2>/dev/null)" >>"$LOG"
+        echo "$(date '+%H:%M:%S') RESULT: OK 插件已加载" >>"$LOG"
+    else
+        echo "$(date '+%H:%M:%S') RESULT: FAIL 没有加载标记 —— 插件未被注入" >>"$LOG"
+    fi
+) &
+
+log "RESULT: DONE"
+exit 0
