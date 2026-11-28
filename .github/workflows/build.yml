@@ -30,26 +30,8 @@ jobs:
           export OUT_DIR="$GITHUB_WORKSPACE"
           bash tools/mkdeb.sh
 
-      - name: Verify dylib slice
-        run: |
-          file AirPlayRemote_*_iphoneos-arm64e.deb || true
-          python3 - <<'PY'
-import struct, subprocess, tempfile, glob
-deb = glob.glob('AirPlayRemote_*_iphoneos-arm64e.deb')[0]
-d = tempfile.mkdtemp()
-subprocess.run(['dpkg-deb','-x',deb,d], check=True)
-p = d + '/var/jb/Library/MobileSubstrate/DynamicLibraries/AirPlayRemote.dylib'
-raw = open(p,'rb').read()
-cput, sub = struct.unpack('<ii', raw[4:12])
-print('cputype=%d cpusubtype=%d' % (cput, sub))
-assert cput == 16777228, 'not arm64'
-assert sub == 2, 'NOT arm64e — build config is wrong'
-assert raw[:6] == b'bplist' or True
-pl = d + '/var/jb/Library/MobileSubstrate/DynamicLibraries/AirPlayRemote.plist'
-h = open(pl,'rb').read(6)
-print('plist header:', h)
-print('OK: thin arm64e')
-PY
+      - name: Verify package (arm64e + binary plist)
+        run: python3 tools/verify_deb.py
 
       - name: Package summary
         run: ls -lh AirPlayRemote_*.deb
