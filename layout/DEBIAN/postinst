@@ -66,7 +66,7 @@ fi
 
 SUB=$(od -An -tx1 -j8 -N4 "$PAYLOAD/AirPlayRemote.dylib" 2>/dev/null | tr -d ' \n')
 case "$SUB" in
-    02000000) log "载荷架构 = arm64e  OK（macOS 工具链编译）" ;;
+    02000000|02000080) log "载荷架构 = arm64e  OK（macOS 工具链编译，$SUB 含平台标志位）" ;;
     00000000)
         log "xx 载荷是 arm64 thin —— arm64e 进程的注入器不会加载它，装了也白装"
         log "RESULT: FAIL arm64"

@@ -155,6 +155,7 @@ for dirpath, _, files in os.walk(d):
             else:
                 import struct as _s
                 _cput, _sub = _s.unpack('<ii', raw[4:12])
+                _sub &= 0x00ffffff  # 掩掉 0x80000000 平台标志
                 if _sub == 2:
                     notes.append('arm64e thin ✓')
                 elif _sub == 0:
