@@ -31,15 +31,21 @@ jobs:
       - name: Install dependencies
         run: |
           brew install dpkg ldid libplist
-          # 官方安装脚本：会拉齐 theos 的 vendor/include、vendor/lib 子模块
-          # 并装好 dm.pl，避免 "vendor directories are missing" 和
-          # "make package requires dm.pl" 两种报错
-          if [ ! -d "$HOME/theos" ]; then
-            bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
-          else
-            "$HOME/theos/bin/update-theos"
+          export THEOS="$HOME/theos"
+          # 不用官方 install-theos：它内建的 SDK 下载走 api.github.com，
+          # 容易被限流（run#5 死在这）。改为手动克隆 + 拉子模块，步骤确定。
+          if [ ! -d "$THEOS" ]; then
+            git clone --depth 1 https://github.com/theos/theos.git "$THEOS"
           fi
-          ls "$HOME/theos/vendor/include" >/dev/null 2>&1 || {
+          cd "$THEOS"
+          git submodule update --init --recursive
+          # 补丁版 SDK；失败不致命 —— runner 上的 Xcode 自带 iPhoneOS SDK，
+          # TARGET=latest 会回落到它
+          if [ ! -d "$THEOS/sdks" ] || [ -z "$(ls -A "$THEOS/sdks" 2>/dev/null)" ]; then
+            git clone --depth 1 https://github.com/theos/sdks.git "$THEOS/sdks" \
+              || echo "sdks 克隆失败，使用 Xcode SDK"
+          fi
+          ls "$THEOS/vendor/include" >/dev/null 2>&1 || {
             echo "vendor/include 缺失"; exit 1; }
 
       - name: Build (arm64e thin, rootless)
