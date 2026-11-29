@@ -34,6 +34,13 @@ jobs:
           if [ ! -d "$HOME/theos" ]; then
             git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
           fi
+          # theos 的 "make package" 依赖 dm.pl（deb 打包器），不装会报
+          # "make package requires dm.pl" 直接退出
+          if [ ! -f "$HOME/theos/bin/dm.pl" ]; then
+            curl -fsSL -o "$HOME/theos/bin/dm.pl" \
+              https://raw.githubusercontent.com/theos/dm.pl/master/dm.pl
+            chmod +x "$HOME/theos/bin/dm.pl"
+          fi
 
       - name: Build (arm64e thin, rootless)
         run: |
