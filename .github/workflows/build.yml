@@ -31,16 +31,16 @@ jobs:
       - name: Install dependencies
         run: |
           brew install dpkg ldid libplist
+          # 官方安装脚本：会拉齐 theos 的 vendor/include、vendor/lib 子模块
+          # 并装好 dm.pl，避免 "vendor directories are missing" 和
+          # "make package requires dm.pl" 两种报错
           if [ ! -d "$HOME/theos" ]; then
-            git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+            bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+          else
+            "$HOME/theos/bin/update-theos"
           fi
-          # theos 的 "make package" 依赖 dm.pl（deb 打包器），不装会报
-          # "make package requires dm.pl" 直接退出
-          if [ ! -f "$HOME/theos/bin/dm.pl" ]; then
-            curl -fsSL -o "$HOME/theos/bin/dm.pl" \
-              https://raw.githubusercontent.com/theos/dm.pl/master/dm.pl
-            chmod +x "$HOME/theos/bin/dm.pl"
-          fi
+          ls "$HOME/theos/vendor/include" >/dev/null 2>&1 || {
+            echo "vendor/include 缺失"; exit 1; }
 
       - name: Build (arm64e thin, rootless)
         run: |
