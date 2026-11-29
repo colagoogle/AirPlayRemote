@@ -1,11 +1,13 @@
 name: Build AirPlayRemote
 
-# push 或手动触发都会编译。
-# 必须跑在 macOS 上：只有 Xcode 工具链编出的 arm64e 代码
-# ptrauth ABI 才和 iOS 运行时一致（Linux 交叉工具链编的会 PAC 崩溃）。
 on:
   push:
   workflow_dispatch:
+
+# 同一时刻只保留最新的构建，避免旧队列堆积
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -15,6 +17,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # 缓存 brew 下载和 theos 克隆，构建提速（不影响排队）
+      - name: Cache brew & theos
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+            ~/theos
+          key: theos-macos13-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: theos-macos13-
 
       - name: Install dependencies
         run: |
